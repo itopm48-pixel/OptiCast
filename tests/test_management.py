@@ -317,6 +317,94 @@ class ManagementTests(unittest.TestCase):
         self.assertIn("timeline-playhead", html_calidad)
         self.assertIn("RH", html_calidad)
 
+    def test_external_carousel_api_sync_replace_expire_and_delete(self):
+        # 1. Subir un archivo manual de RH en comedor para asegurar que no se borre
+        self.as_user(2)
+        self.upload(name="Manual RH", targets=["comedor"], seconds="10")
+        manual_id = self.asset_id()
+
+        # 2. Obtener API key desde el panel de admin
+        self.as_user(1)
+        settings_html = self.client.get("/panel?view=settings").text
+        self.assertIn("Integración automática (API)", settings_html)
+        with app.app_context():
+            from management import api_key
+            key = api_key()
+
+        # 3. Sin API key o con clave incorrecta -> 401
+        anon = app.test_client()
+        self.assertEqual(anon.post("/api/external/carousel").status_code, 401)
+        self.assertEqual(anon.post("/api/external/carousel", headers={"X-API-Key": "wrong"}).status_code, 401)
+
+        # 4. Enviar 2 imágenes desde la app externa a comedor
+        res1 = anon.post(
+            "/api/external/carousel",
+            headers={"X-API-Key": key},
+            data={
+                "screens": "comedor",
+                "seconds": "15",
+                "ttl": "3600",
+                "group": "tablero",
+                "files": [
+                    (io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"img-1"), "hora1_a.png"),
+                    (io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"img-2"), "hora1_b.png"),
+                ],
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(res1.status_code, 200)
+        self.assertEqual(res1.json["count"], 2)
+        first_ids = [a["id"] for a in res1.json["assets"]]
+
+        manifest1 = anon.get("/api/pantallas/comedor/media").json
+        urls1 = [m["url"] for m in manifest1["media"]]
+        self.assertEqual(urls1, [f"/media/{manual_id}", f"/media/{first_ids[0]}", f"/media/{first_ids[1]}"])
+
+        # 5. En la siguiente hora, la app externa envía una nueva imagen (replace=true por defecto)
+        res2 = anon.post(
+            "/api/external/carousel",
+            headers={"Authorization": f"Bearer {key}"},
+            data={
+                "screens": "comedor,extrusion",
+                "seconds": "20",
+                "group": "tablero",
+                "files": (io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"img-3"), "hora2.png"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(res2.status_code, 200)
+        second_id = res2.json["assets"][0]["id"]
+
+        # Las anteriores de 'tablero' se borraron (BD y disco), la manual de RH sigue ahí
+        manifest2 = anon.get("/api/pantallas/comedor/media").json
+        self.assertEqual([m["url"] for m in manifest2["media"]], [f"/media/{manual_id}", f"/media/{second_id}"])
+        self.assertEqual([m["url"] for m in anon.get("/api/pantallas/extrusion/media").json["media"]], [f"/media/{second_id}"])
+        for old_asset in res1.json["assets"]:
+            self.assertFalse((Path(self.temp.name) / "uploads" / old_asset["filename"]).exists())
+
+        # 6. Verificar expiración automática (ttl vencido)
+        with app.app_context():
+            db = database()
+            db.execute("UPDATE external_items SET expires_at=1 WHERE asset=?", (second_id,))
+            db.commit()
+        manifest3 = anon.get("/api/pantallas/comedor/media").json
+        self.assertEqual([m["url"] for m in manifest3["media"]], [f"/media/{manual_id}"])
+        self.assertEqual(anon.get("/api/pantallas/extrusion/media").json["media"], [])
+
+        # 7. Subir otro y borrarlo con DELETE
+        res3 = anon.post(
+            "/api/external/carousel",
+            headers={"X-API-Key": key},
+            data={"screens": "vulcas", "group": "otro", "files": (io.BytesIO(b"\x89PNG\r\n\x1a\n" + b"img-4"), "temp.png")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(res3.status_code, 200)
+        self.assertEqual(anon.get("/api/external/carousel?group=otro", headers={"X-API-Key": key}).json["count"], 1)
+        del_res = anon.delete("/api/external/carousel?group=otro", headers={"X-API-Key": key})
+        self.assertEqual(del_res.status_code, 200)
+        self.assertEqual(del_res.json["deleted"], 1)
+        self.assertEqual(anon.get("/api/pantallas/vulcas/media").json["media"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

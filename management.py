@@ -2,13 +2,15 @@
 import functools
 import json
 import os
+import re
 import secrets
 import sqlite3
+import time
 import uuid
 from pathlib import Path
 
 import click
-from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, send_file, session, url_for
+from flask import Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template, request, send_file, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
@@ -138,6 +140,8 @@ def database():
         CREATE TABLE IF NOT EXISTS carousel_items (
             screen TEXT NOT NULL, asset TEXT NOT NULL, position INTEGER NOT NULL,
             seconds INTEGER NOT NULL DEFAULT 5, PRIMARY KEY(screen, asset));
+        CREATE TABLE IF NOT EXISTS external_items (
+            asset TEXT PRIMARY KEY, group_key TEXT NOT NULL, expires_at INTEGER);
         CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY);
         """)
         # Importar una sola vez la publicación existente, conservando su orden.
@@ -161,6 +165,84 @@ def database():
 
 def root_dir():
     return Path(current_app.config.get("DATA_DIR", current_app.instance_path))
+
+
+def api_key():
+    configured = current_app.config.get("API_KEY") or os.environ.get("OPTICAST_API_KEY")
+    if configured:
+        return configured
+    root = root_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    key_file = root / "api.key"
+    try:
+        descriptor = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w") as file:
+            file.write(secrets.token_hex(24))
+    except FileExistsError:
+        pass
+    return key_file.read_text().strip()
+
+
+def require_api_key(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        provided = request.headers.get("X-API-Key", "")
+        if not provided:
+            auth = request.headers.get("Authorization", "")
+            if auth.lower().startswith("bearer "):
+                provided = auth[7:].strip()
+        if not provided or not secrets.compare_digest(provided, api_key()):
+            return jsonify(error="No autorizado. Envía una clave válida en X-API-Key o Authorization: Bearer."), 401
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def validate_media_file(file):
+    if not file or not file.filename:
+        raise ValueError("Selecciona un archivo.")
+    original = secure_filename(file.filename)
+    suffix = Path(original).suffix.lower()
+    head = file.stream.read(32)
+    file.stream.seek(0)
+    signatures = {
+        ".jpg": head.startswith(b"\xff\xd8\xff"), ".jpeg": head.startswith(b"\xff\xd8\xff"),
+        ".png": head.startswith(b"\x89PNG\r\n\x1a\n"), ".gif": head.startswith((b"GIF87a", b"GIF89a")),
+        ".mp4": len(head) >= 12 and head[4:8] == b"ftyp", ".webm": head.startswith(b"\x1aE\xdf\xa3")}
+    if not signatures.get(suffix):
+        raise ValueError(f"El archivo '{original}' no tiene un formato de imagen o video admitido.")
+    return original, suffix
+
+
+def cleanup_external_items(db, group_key=None, only_expired=False, defer_unlink=False):
+    now = int(time.time())
+    if only_expired:
+        rows = db.execute(
+            "SELECT e.asset, a.filename FROM external_items e LEFT JOIN assets a ON a.id=e.asset "
+            "WHERE e.expires_at IS NOT NULL AND e.expires_at <= ?",
+            (now,),
+        ).fetchall()
+    elif group_key is not None:
+        rows = db.execute(
+            "SELECT e.asset, a.filename FROM external_items e LEFT JOIN assets a ON a.id=e.asset "
+            "WHERE e.group_key=?",
+            (group_key,),
+        ).fetchall()
+    else:
+        rows = []
+    if not rows:
+        return [] if defer_unlink else 0
+    asset_ids = [row["asset"] for row in rows]
+    placeholders = ",".join("?" for _ in asset_ids)
+    db.execute(f"DELETE FROM carousel_items WHERE asset IN ({placeholders})", asset_ids)
+    db.execute(f"DELETE FROM external_items WHERE asset IN ({placeholders})", asset_ids)
+    db.execute(f"DELETE FROM assets WHERE id IN ({placeholders})", asset_ids)
+    paths = [root_dir() / "uploads" / row["filename"] for row in rows if row["filename"]]
+    if defer_unlink:
+        return paths
+    db.commit()
+    for path in paths:
+        path.unlink(missing_ok=True)
+    return len(asset_ids)
 
 
 def current_user():
@@ -295,6 +377,7 @@ def home(user):
                            selected_asset=request.args.get("asset", ""),
                            shifts=db.execute("SELECT * FROM shifts").fetchall(),
                            accounts=db.execute("SELECT id,name,username FROM accounts").fetchall() if user["admin"] else [],
+                           api_key=api_key() if user["admin"] else "",
                            screens=[{"name": n} for n in SCREENS],
                            weekdays=WEEKDAYS, csrf=csrf(), loads=json.loads)
 
@@ -332,18 +415,7 @@ def upload(user):
         targets = selection("targets", SCREENS) if scheduled else "[]"
         seconds = duration() if scheduled else 5
         file = request.files.get("file")
-        if not file or not file.filename:
-            raise ValueError("Selecciona un archivo.")
-        original = secure_filename(file.filename)
-        suffix = Path(original).suffix.lower()
-        head = file.stream.read(32)
-        file.stream.seek(0)
-        signatures = {
-            ".jpg": head.startswith(b"\xff\xd8\xff"), ".jpeg": head.startswith(b"\xff\xd8\xff"),
-            ".png": head.startswith(b"\x89PNG\r\n\x1a\n"), ".gif": head.startswith((b"GIF87a", b"GIF89a")),
-            ".mp4": len(head) >= 12 and head[4:8] == b"ftyp", ".webm": head.startswith(b"\x1aE\xdf\xa3")}
-        if not signatures.get(suffix):
-            raise ValueError("El archivo no tiene un formato de imagen o video admitido.")
+        original, suffix = validate_media_file(file)
         asset_id = uuid.uuid4().hex
         filename = asset_id + suffix
         destination = root_dir() / "uploads" / filename
@@ -585,11 +657,162 @@ def asset_file(asset_id):
     return send_file(path, conditional=True, max_age=86400)
 
 
+def _parse_external_screens():
+    raw_list = request.form.getlist("screens") or request.form.getlist("targets")
+    if not raw_list and request.args.get("screens"):
+        raw_list = [request.args.get("screens")]
+    screens = []
+    for item in raw_list:
+        for part in item.split(","):
+            val = part.strip().lower()
+            if val:
+                screens.append(val)
+    if not screens:
+        raise ValueError("Indica al menos una pantalla en 'screens' (ej. 'comedor,extrusion' o 'all').")
+    if "all" in screens:
+        return list(SCREENS)
+    invalid = [s for s in screens if s not in SCREENS]
+    if invalid:
+        raise ValueError(f"Pantallas no válidas: {', '.join(invalid)}. Disponibles: {', '.join(SCREENS)}.")
+    return sorted(set(screens))
+
+
+def _parse_external_group(raw):
+    group = re.sub(r"[^a-zA-Z0-9_-]", "", (raw or "default").strip())[:60]
+    return group or "default"
+
+
+@panel.route("/api/external/carousel", methods=["POST", "PUT"])
+@require_api_key
+def external_carousel_sync():
+    try:
+        targets = _parse_external_screens()
+        seconds = number(request.form.get("seconds", "10"), 1, 28800)
+        ttl_raw = request.form.get("ttl", "3600")
+        try:
+            ttl = int(ttl_raw)
+        except (ValueError, TypeError):
+            raise ValueError("El parámetro 'ttl' debe ser un número entero de segundos (0 = sin expiración).")
+        if not 0 <= ttl <= 604800:
+            raise ValueError("El parámetro 'ttl' debe estar entre 0 y 604800 segundos.")
+        group = _parse_external_group(request.form.get("group"))
+        replace = request.form.get("replace", "true").strip().lower() not in ("false", "0", "no")
+
+        files = [f for f in (request.files.getlist("files") or request.files.getlist("file")) if f and f.filename]
+        if not files:
+            raise ValueError("Envía al menos un archivo en el campo 'files'.")
+
+        validated = []
+        for file in files:
+            original, suffix = validate_media_file(file)
+            validated.append((file, original, suffix))
+
+        expires_at = (int(time.time()) + ttl) if ttl > 0 else None
+        saved_paths = []
+        created = []
+        db = database()
+        try:
+            for file, original, suffix in validated:
+                asset_id = uuid.uuid4().hex
+                filename = asset_id + suffix
+                destination = root_dir() / "uploads" / filename
+                temp = destination.with_suffix(".tmp")
+                file.save(temp)
+                os.replace(temp, destination)
+                saved_paths.append(destination)
+                created.append({"id": asset_id, "name": original, "filename": filename, "seconds": seconds})
+
+            db.execute("BEGIN IMMEDIATE")
+            old_paths = cleanup_external_items(db, group_key=group, defer_unlink=True) if replace else []
+            targets_json = json.dumps(targets)
+            for item in created:
+                db.execute(
+                    "INSERT INTO assets(id,owner,name,filename,targets,seconds,enabled) VALUES(?,?,?,?,?,?,?)",
+                    (item["id"], None, f"[{group}] {item['name']}"[:120], item["filename"], targets_json, seconds, 1),
+                )
+                db.execute(
+                    "INSERT INTO external_items(asset,group_key,expires_at) VALUES(?,?,?)",
+                    (item["id"], group, expires_at),
+                )
+                for screen in targets:
+                    position = db.execute(
+                        "SELECT COALESCE(MAX(position),-1)+1 FROM carousel_items WHERE screen=?",
+                        (screen,),
+                    ).fetchone()[0]
+                    db.execute(
+                        "INSERT INTO carousel_items(screen,asset,position,seconds) VALUES(?,?,?,?)",
+                        (screen, item["id"], position, seconds),
+                    )
+            db.commit()
+            for old_path in old_paths:
+                old_path.unlink(missing_ok=True)
+        except Exception:
+            db.rollback()
+            for path in saved_paths:
+                path.unlink(missing_ok=True)
+            raise
+
+        return jsonify(
+            ok=True,
+            group=group,
+            screens=targets,
+            count=len(created),
+            seconds=seconds,
+            ttl=ttl,
+            expires_at=expires_at,
+            replaced=replace,
+            assets=created,
+        ), 200
+    except ValueError as error:
+        return jsonify(ok=False, error=str(error)), 400
+
+
+@panel.get("/api/external/carousel")
+@require_api_key
+def external_carousel_list():
+    db = database()
+    cleanup_external_items(db, only_expired=True)
+    group = request.args.get("group")
+    if group is not None:
+        group = _parse_external_group(group)
+        rows = db.execute(
+            "SELECT e.asset, e.group_key, e.expires_at, a.name, a.targets, a.seconds "
+            "FROM external_items e JOIN assets a ON a.id=e.asset WHERE e.group_key=? ORDER BY a.name",
+            (group,),
+        ).fetchall()
+    else:
+        rows = db.execute(
+            "SELECT e.asset, e.group_key, e.expires_at, a.name, a.targets, a.seconds "
+            "FROM external_items e JOIN assets a ON a.id=e.asset ORDER BY e.group_key, a.name",
+        ).fetchall()
+    items = [
+        {
+            "id": r["asset"],
+            "group": r["group_key"],
+            "name": r["name"],
+            "screens": json.loads(r["targets"]),
+            "seconds": r["seconds"],
+            "expires_at": r["expires_at"],
+        }
+        for r in rows
+    ]
+    return jsonify(ok=True, count=len(items), items=items), 200
+
+
+@panel.delete("/api/external/carousel")
+@require_api_key
+def external_carousel_delete():
+    group = _parse_external_group(request.args.get("group"))
+    deleted = cleanup_external_items(database(), group_key=group)
+    return jsonify(ok=True, group=group, deleted=deleted), 200
+
+
 def managed_manifest(screen):
     """Reproducción pública para las TVs; la administración usa cuentas."""
     if screen not in SCREENS:
         return {"media": [], "schedules": [], "shifts": []}
     db = database()
+    cleanup_external_items(db, only_expired=True)
     records = {}
     entries = []
     programs = []
