@@ -16,7 +16,7 @@ hero:
       variant: minimal
 ---
 
-import { Card, CardGrid } from '@astrojs/starlight/components';
+import { Card, CardGrid, LinkCard, Aside } from '@astrojs/starlight/components';
 
 ## Capacidades principales
 
@@ -34,3 +34,32 @@ import { Card, CardGrid } from '@astrojs/starlight/components';
     Sincronización desatendida vía `/api/external/carousel` con `X-API-Key` para reemplazar imágenes automáticamente cada hora.
   </Card>
 </CardGrid>
+
+## Explora la documentación
+
+<CardGrid>
+  <LinkCard
+    title="Primeros pasos e instalación"
+    description="Requisitos, instalación en Linux o Windows, creación del administrador y variables de entorno."
+    href="/guides/getting-started/"
+  />
+  <LinkCard
+    title="Arquitectura del sistema"
+    description="Estructura del repositorio, diagrama de flujo, modelo SQLite y ciclo de caché en TVs."
+    href="/guides/architecture/"
+  />
+  <LinkCard
+    title="Endpoints HTTP y API"
+    description="Listado de rutas web, reproductores públicos y API externa automática."
+    href="/reference/api/"
+  />
+  <LinkCard
+    title="Referencia de módulos Python"
+    description="Documentación generada automáticamente a partir de app.py y management.py."
+    href="/reference/management/"
+  />
+</CardGrid>
+
+<Aside type="tip" title="Modo offline en televisiones">
+  Las televisiones consultan su manifiesto cada 60 segundos sin recargar la página. Si se actualiza el código del reproductor (`player.js` o `index.html`), recarga una vez el navegador de cada TV con conexión.
+</Aside>

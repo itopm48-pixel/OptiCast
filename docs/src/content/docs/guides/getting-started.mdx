@@ -1,0 +1,129 @@
+---
+title: Primeros pasos e instalación
+description: Requisitos, instalación, variables de entorno y ejecución de OptiCast.
+sidebar:
+  order: 1
+---
+
+import { Tabs, TabItem, Steps, Aside, Badge, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+OptiCast es un servidor web ligero escrito en **Python** y **Flask** que administra imágenes, videos, carruseles y avisos programados para televisiones conectadas a la red local.
+
+<Aside type="note" title="Requisitos del servidor">
+  - **Python 3.10 o posterior** con `pip` y soporte para `venv`.
+  - Dependencias en `requirements.txt` (`Flask==3.0.0`).
+  - Permisos de escritura en la raíz del proyecto para crear `instance/` (base de datos SQLite, archivos subidos y claves).
+  - Puerto TCP **5001** abierto en la red local para que las TVs y computadoras puedan conectarse.
+</Aside>
+
+## Instalación paso a paso
+
+<Steps>
+1. **Clona el repositorio e instala las dependencias según tu sistema operativo:**
+
+   <Tabs syncKey="os">
+     <TabItem label="Linux / Raspberry Pi OS" icon="linux">
+       ```bash
+       git clone https://github.com/CarlosArguelloDev/OptiCast.git
+       cd OptiCast
+       python3 -m venv .venv
+       source .venv/bin/activate
+       python -m pip install -r requirements.txt
+       ```
+     </TabItem>
+     <TabItem label="Windows (PowerShell)" icon="seti:windows">
+       ```powershell
+       git clone https://github.com/CarlosArguelloDev/OptiCast.git
+       cd OptiCast
+       py -m venv venv
+       .\venv\Scripts\Activate.ps1
+       python -m pip install -r requirements.txt
+       ```
+     </TabItem>
+   </Tabs>
+
+2. **Crea la cuenta de administrador** (solo en una instalación nueva sin base de datos previa):
+
+   ```bash
+   python -m flask --app app create-admin
+   ```
+
+   El comando solicita el nombre de usuario y una contraseña de al menos **10 caracteres**.
+
+3. **Inicia el servidor** en `0.0.0.0:5001`:
+
+   ```bash
+   python app.py
+   ```
+
+4. **Abre el panel web** desde cualquier equipo de la red local en `http://IP-DEL-SERVIDOR:5001/login`.
+</Steps>
+
+## Variables de entorno y configuración
+
+| Variable / Clave | Propósito | Valor por defecto |
+| --- | --- | --- |
+| `OPTICAST_API_KEY` | Clave secreta fija para la API externa (`/api/external/carousel`). | Se genera automáticamente en `instance/api.key`. |
+| `MAX_CONTENT_LENGTH` | Tamaño máximo por archivo subido (en bytes). | `67108864` (64 MB). |
+| `DATA_DIR` | Ruta donde se almacenan `opticast.sqlite`, `uploads/`, `session.key` y `api.key`. | Carpeta `instance/` de Flask. |
+
+## Direcciones de acceso
+
+- **Panel de administración y departamentos:** `http://IP-DEL-SERVIDOR:5001/login` <Badge text="Requiere sesión" variant="caution" />
+- **Reproductores públicos en TVs:** <Badge text="Sin contraseña" variant="success" />
+  - `http://IP-DEL-SERVIDOR:5001/comedor`
+  - `http://IP-DEL-SERVIDOR:5001/crosscutter`
+  - `http://IP-DEL-SERVIDOR:5001/extrusion`
+  - `http://IP-DEL-SERVIDOR:5001/vulcas`
+  - `http://IP-DEL-SERVIDOR:5001/kalandria`
+  - `http://IP-DEL-SERVIDOR:5001/confections`
+
+## Sincronización automática desde otra app
+
+Para que una aplicación externa en la misma red suba y reemplace imágenes automáticamente cada hora:
+
+<Tabs syncKey="lang">
+  <TabItem label="Python (requests)" icon="seti:python">
+    ```python
+    import requests
+
+    requests.post(
+        "http://127.0.0.1:5001/api/external/carousel",
+        headers={"X-API-Key": "TU_CLAVE_DE_API"},
+        data={"screens": "comedor,extrusion", "seconds": "15", "ttl": "3600", "group": "produccion"},
+        files=[("files", ("tablero.png", open("tablero.png", "rb"), "image/png"))],
+        timeout=30,
+    )
+    ```
+  </TabItem>
+  <TabItem label="cURL" icon="terminal">
+    ```bash
+    curl -X POST http://127.0.0.1:5001/api/external/carousel \
+      -H "X-API-Key: TU_CLAVE_DE_API" \
+      -F "screens=comedor,extrusion" \
+      -F "seconds=15" \
+      -F "ttl=3600" \
+      -F "group=produccion" \
+      -F "files=@tablero.png"
+    ```
+  </TabItem>
+</Tabs>
+
+## Pruebas automatizadas
+
+```bash
+python -m unittest discover tests
+```
+
+<CardGrid>
+  <LinkCard
+    title="Siguiente: Arquitectura del sistema"
+    description="Explora el árbol de archivos, el diagrama de flujo y el esquema SQLite."
+    href="/guides/architecture/"
+  />
+  <LinkCard
+    title="Referencia de API"
+    description="Consulta todas las rutas HTTP disponibles en app.py y management.py."
+    href="/reference/api/"
+  />
+</CardGrid>

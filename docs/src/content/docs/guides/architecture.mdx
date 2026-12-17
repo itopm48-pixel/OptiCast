@@ -1,0 +1,85 @@
+---
+title: Arquitectura del sistema
+description: Estructura de carpetas, esquema de base de datos SQLite y flujo entre servidor, panel y TVs.
+sidebar:
+  order: 2
+---
+
+import { FileTree, Steps, Aside, Badge, LinkCard, CardGrid } from '@astrojs/starlight/components';
+
+OptiCast separa la **administración privada** (panel web con sesiones y CSRF) de la **reproducción pública en red local** (manifiestos JSON y reproductor HTML/JS sin estado de sesión).
+
+## Estructura del repositorio
+
+<FileTree>
+- app.py Servidor Flask, manifiesto por pantalla y rutas de TVs
+- management.py Blueprint del panel, SQLite, horarios, timeline y API externa
+- requirements.txt Dependencia principal (Flask==3.0.0)
+- Makefile Comandos docs-gen, docs-dev y docs-build
+- assets/
+  - ley-silla.png Imagen compartida integrada
+- templates/
+  - index.html Reproductor de TV
+  - player.js Motor de doble buffer y reproducción con audio / fallback
+  - cache.js Caché offline en IndexedDB (24 MB/archivo, 32 MB total)
+  - schedule.js Evaluador local de horarios y turnos en UTC-06:00
+  - panel.html Panel de 3 pasos (Archivos, Carrusel, Avisos + Timeline)
+  - panel.css Estilos del panel y de la línea de tiempo
+  - _panel_settings.html Turnos, cuentas, URLs de TVs y clave de API externa
+- tests/ Pruebas unitarias en Python (unittest) y JS
+- scripts/
+  - gen_docs.py Generador de referencia Python para Starlight
+- instance/ Datos locales no versionados (SQLite, uploads/, claves)
+</FileTree>
+
+## Flujo principal de datos
+
+```mermaid
+flowchart LR
+    Admin["Panel Web / Departamentos"] -->|"POST /panel/*"| Mgmt["management.py + SQLite"]
+    ExtApp["App Externa en Red"] -->|"POST /api/external/carousel + X-API-Key"| Mgmt
+    Mgmt -->|"managed_manifest()"| App["app.py"]
+    TV["Navegador de TV"] -->|"GET /pantalla"| App
+    TV -->|"Poll 60s GET /api/pantallas/pantalla/media"| App
+    TV -->|"Caché <= 24 MB"| IDB[("IndexedDB Local")]
+```
+
+## Modelo de datos (SQLite)
+
+Todas las tablas se inicializan automáticamente en `instance/opticast.sqlite` al arrancar mediante `management.database()`:
+
+| Tabla | Estado | Responsabilidad |
+| --- | --- | --- |
+| `accounts` | <Badge text="Core" variant="note" /> | Cuentas de administrador y una cuenta única por departamento (`admin = 0`). |
+| `assets` | <Badge text="Core" variant="note" /> | Metadatos de archivos subidos o integrados (`builtin`), ruta en `uploads/` y propietario. |
+| `carousel_items` | <Badge text="Core" variant="note" /> | Orden (`position`) y duración (`seconds`) independientes por pantalla. |
+| `shifts` | <Badge text="Horarios" variant="tip" /> | Turnos laborales confirmados (`start`, `end`, `days`, `enabled`). |
+| `schedules` | <Badge text="Horarios" variant="tip" /> | Avisos puntuales (`moment`) e intervalos (`window`), validados contra cruces de horario. |
+| `external_items` | <Badge text="API" variant="success" /> | Rastreo de imágenes enviadas por la API externa con `group_key` y expiración (`expires_at`). |
+| `migrations` | <Badge text="Interna" variant="default" /> | Registro idempotente de migraciones aplicadas. |
+
+## Ciclo de reproducción en cada TV
+
+<Steps>
+1. **Doble buffer (`#image0`/`#image1`, `#video0`/`#video1`):** precarga el siguiente elemento antes de ocultar el actual para evitar pantallas negras entre transiciones.
+2. **Audio con respaldo automático:** los videos inician con sonido (`muted = false`); si el navegador de la TV bloquea el autoplay con audio, `player.js` reintenta en silencio automáticamente.
+3. **Actualización en caliente cada 60 s:** consulta el manifiesto usando `ETag` (`If-None-Match`). Si el hash SHA-256 (`version`) cambia, actualiza la cola sin recargar la página.
+4. **Limpieza automática de externos:** al generar el manifiesto en `managed_manifest()`, cualquier registro en `external_items` cuyo `expires_at` haya vencido se elimina de la BD y de `uploads/`.
+</Steps>
+
+<Aside type="caution" title="Límite de videos en caché local">
+  Los videos mayores a **24 MB** no se almacenan en IndexedDB y se reproducen directamente desde el servidor por red. Para reproducción fluida y sin tirones en Smart TVs, se recomienda comprimir videos a MP4 H.264 por debajo de 24 MB.
+</Aside>
+
+<CardGrid>
+  <LinkCard
+    title="Ver endpoints HTTP y API"
+    description="Tabla completa de rutas públicas, del panel y de la API externa."
+    href="/reference/api/"
+  />
+  <LinkCard
+    title="Volver a Primeros pasos"
+    description="Instrucciones de instalación, variables de entorno y pruebas."
+    href="/guides/getting-started/"
+  />
+</CardGrid>
