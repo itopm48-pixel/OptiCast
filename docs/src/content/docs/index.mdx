@@ -1,0 +1,36 @@
+---
+title: OptiCast
+description: Sistema de cartelería digital para televisiones en red local con Python y Flask.
+template: splash
+hero:
+  tagline: Sistema de cartelería digital para televisiones en red local con Python, Flask y SQLite.
+  actions:
+    - text: Primeros pasos
+      link: /guides/getting-started/
+      icon: right-arrow
+    - text: Arquitectura
+      link: /guides/architecture/
+      variant: secondary
+    - text: Referencia de API y Módulos
+      link: /reference/api/
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+## Capacidades principales
+
+<CardGrid stagger>
+  <Card title="Gestión por departamentos" icon="setting">
+    Cuentas independientes para publicar imágenes y videos en las seis pantallas de la planta (`comedor`, `crosscutter`, `extrusion`, `vulcas`, `kalandria` y `confections`).
+  </Card>
+  <Card title="Línea de tiempo sin cruces" icon="list-format">
+    Timeline visual por pantalla y departamento con zoom de 1x a 16x y bloqueo automático contra solapamientos de horario.
+  </Card>
+  <Card title="Resiliencia sin Wi-Fi" icon="laptop">
+    Las TVs almacenan archivos de hasta 24 MB en IndexedDB (32 MB totales) y evalúan horarios localmente en UTC−06:00 durante cortes de red.
+  </Card>
+  <Card title="API externa automática" icon="rocket">
+    Sincronización desatendida vía `/api/external/carousel` con `X-API-Key` para reemplazar imágenes automáticamente cada hora.
+  </Card>
+</CardGrid>

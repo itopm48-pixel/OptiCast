@@ -1,0 +1,45 @@
+---
+import Default from '@astrojs/starlight/components/Footer.astro';
+---
+
+<Default {...Astro.props}><slot /></Default>
+
+<script>
+	import mermaid from 'mermaid';
+
+	async function renderMermaid() {
+		const blocks = document.querySelectorAll('pre[data-language="mermaid"]');
+		if (!blocks.length) return;
+
+		const isLight = document.documentElement.dataset.theme === 'light';
+		mermaid.initialize({
+			startOnLoad: false,
+			theme: isLight ? 'default' : 'dark',
+		});
+
+		const targets: HTMLElement[] = [];
+		blocks.forEach((pre) => {
+			const lines = pre.querySelectorAll('.ec-line .code');
+			const code = lines.length
+				? Array.from(lines)
+						.map((el) => el.textContent ?? '')
+						.join('\n')
+				: (pre.textContent ?? '');
+
+			const container = document.createElement('div');
+			container.className = 'mermaid';
+			container.style.display = 'flex';
+			container.style.justifyContent = 'center';
+			container.style.margin = '1.5rem 0';
+			container.textContent = code;
+
+			const wrapper = pre.closest('.expressive-code') ?? pre;
+			wrapper.replaceWith(container);
+			targets.push(container);
+		});
+
+		await mermaid.run({ nodes: targets });
+	}
+
+	renderMermaid();
+</script>
