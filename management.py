@@ -31,16 +31,22 @@ DEPARTMENT_COLORS = (
 
 
 def department_color(dept_name, dept_id=0):
+    """Asigna un color consistente de `DEPARTMENT_COLORS` para un departamento en la línea de tiempo."""
     idx = (int(dept_id) if dept_id else sum(ord(c) for c in str(dept_name))) % len(DEPARTMENT_COLORS)
     return DEPARTMENT_COLORS[idx]
 
 
 def time_to_seconds(clock_str):
+    """Convierte una hora `'HH:MM'` en segundos transcurridos desde medianoche."""
     parts = clock_str.split(":")
     return int(parts[0]) * 3600 + int(parts[1]) * 60
 
 
 def schedule_intervals(days, start, end, seconds, mode):
+    """Calcula los intervalos `[inicio, fin)` en segundos dentro de la semana (0..604800).
+
+    Maneja avisos puntuales (`moment`), intervalos (`window`) y cruces de medianoche/domingo.
+    """
     intervals = []
     week_seconds = 7 * 86400
     start_time_sec = time_to_seconds(start)
@@ -66,6 +72,10 @@ def schedule_intervals(days, start, end, seconds, mode):
 
 
 def check_schedule_conflict(db, targets, days, start, end, seconds, mode, exclude_id=None):
+    """Verifica que una programación no se cruce con otra activa en la misma TV y día.
+
+    Lanza `ValueError` con el detalle del anuncio en conflicto si hay solapamiento.
+    """
     new_intervals = schedule_intervals(days, start, end, seconds, mode)
     query = """
         SELECT s.*, acc.name AS department_name
@@ -168,6 +178,7 @@ def root_dir():
 
 
 def api_key():
+    """Obtiene o genera en `instance/api.key` la clave secreta para la API externa."""
     configured = current_app.config.get("API_KEY") or os.environ.get("OPTICAST_API_KEY")
     if configured:
         return configured
@@ -184,6 +195,7 @@ def api_key():
 
 
 def require_api_key(fn):
+    """Decorador que valida la clave de API en `X-API-Key` o `Authorization: Bearer`."""
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         provided = request.headers.get("X-API-Key", "")
@@ -198,6 +210,7 @@ def require_api_key(fn):
 
 
 def validate_media_file(file):
+    """Valida extensión y firma binaria (magic bytes) de imágenes y videos admitidos."""
     if not file or not file.filename:
         raise ValueError("Selecciona un archivo.")
     original = secure_filename(file.filename)
@@ -214,6 +227,7 @@ def validate_media_file(file):
 
 
 def cleanup_external_items(db, group_key=None, only_expired=False, defer_unlink=False):
+    """Elimina de BD y disco los elementos externos expirados o pertenecientes a un `group_key`."""
     now = int(time.time())
     if only_expired:
         rows = db.execute(
@@ -303,6 +317,7 @@ def number(value, low, high):
 
 @panel.route("/login", methods=["GET", "POST"])
 def login():
+    """Autentica a una cuenta de departamento o administrador mediante sesión segura."""
     if request.method == "POST":
         if not secrets.compare_digest(request.form.get("csrf", ""), csrf()):
             abort(400)
@@ -318,6 +333,7 @@ def login():
 @panel.post("/logout")
 @protected
 def logout(user):
+    """Cierra la sesión actual del panel."""
     session.clear()
     return redirect(url_for("panel.login"))
 
@@ -325,6 +341,7 @@ def logout(user):
 @panel.get("/panel")
 @protected
 def home(user):
+    """Renderiza el panel principal (`files`, `carousel`, `scheduled` con timeline, o `settings`)."""
     db = database()
     assets = db.execute("SELECT * FROM assets WHERE owner=? OR builtin=1 OR ?=1 ORDER BY name", (user["id"], user["admin"])).fetchall()
     schedules = db.execute("""
@@ -385,6 +402,7 @@ def home(user):
 @panel.post("/panel/accounts")
 @protected
 def add_account(user):
+    """Crea una nueva cuenta de departamento (solo administrador)."""
     if not user["admin"]:
         abort(403)
     name = request.form.get("name", "").strip()[:100]
@@ -408,6 +426,7 @@ def add_account(user):
 @panel.post("/panel/upload")
 @protected
 def upload(user):
+    """Sube un archivo multimedia a la biblioteca del usuario y opcionalmente crea una programación."""
     if request.form.get("intent") == "scheduled" and request.form.get("source") == "existing":
         return add_schedule.__wrapped__(user)
     try:
@@ -443,6 +462,7 @@ def upload(user):
 @panel.post("/panel/carousel")
 @protected
 def add_carousel(user):
+    """Agrega un archivo de la biblioteca al carrusel habitual de una o varias TVs."""
     asset = owned_asset(user, request.form.get("asset"))
     if asset["builtin"] and not user["admin"]:
         abort(403)
@@ -465,6 +485,7 @@ def add_carousel(user):
 @panel.post("/panel/carousel/<screen>/<asset_id>")
 @protected
 def update_carousel(user, screen, asset_id):
+    """Reordena (`up`/`down`), actualiza duración (`save`) o retira (`remove`) un elemento del carrusel."""
     if screen not in SCREENS:
         abort(404)
     owned_asset(user, asset_id)
@@ -501,6 +522,7 @@ def update_carousel(user, screen, asset_id):
 @panel.post("/panel/assets/<asset_id>")
 @protected
 def update_asset(user, asset_id):
+    """Elimina un archivo propio (y sus carruseles/programaciones) o actualiza sus destinos."""
     row = owned_asset(user, asset_id)
     if row["builtin"]:
         abort(403)
@@ -532,6 +554,7 @@ def update_asset(user, asset_id):
 @panel.post("/panel/schedules")
 @protected
 def add_schedule(user):
+    """Crea una programación de aviso (`moment`) o intervalo (`window`) validando cruces."""
     try:
         asset = owned_asset(user, request.form.get("asset"))
         insert_program(user, asset)
@@ -575,6 +598,7 @@ def insert_program(user, asset):
 @panel.post("/panel/schedules/<schedule_id>")
 @protected
 def update_schedule(user, schedule_id):
+    """Edita, pausa/reactiva o elimina una programación existente verificando conflictos."""
     row = database().execute("SELECT * FROM schedules WHERE id=? AND (owner=? OR ?=1)", (schedule_id, user["id"], user["admin"])).fetchone()
     if not row:
         abort(404)
@@ -614,6 +638,7 @@ def update_schedule(user, schedule_id):
 @panel.post("/panel/shifts/<int:shift_id>")
 @protected
 def update_shift(user, shift_id):
+    """Actualiza horario, días y estado activo de un turno (solo administrador)."""
     if not user["admin"]:
         abort(403)
     try:
@@ -639,6 +664,7 @@ def asset_path(row):
 
 @panel.get("/media/<asset_id>")
 def asset_file(asset_id):
+    """Sirve el archivo multimedia si pertenece al usuario o está publicado en algún carrusel/aviso activo."""
     row = database().execute("SELECT * FROM assets WHERE id=?", (asset_id,)).fetchone()
     if not row:
         abort(404)
@@ -685,6 +711,7 @@ def _parse_external_group(raw):
 @panel.route("/api/external/carousel", methods=["POST", "PUT"])
 @require_api_key
 def external_carousel_sync():
+    """Sincroniza imágenes desde una app externa (`multipart/form-data`) con TTL y reemplazo por grupo."""
     try:
         targets = _parse_external_screens()
         seconds = number(request.form.get("seconds", "10"), 1, 28800)
@@ -770,6 +797,7 @@ def external_carousel_sync():
 @panel.get("/api/external/carousel")
 @require_api_key
 def external_carousel_list():
+    """Lista los elementos externos activos (limpiando primero los expirados)."""
     db = database()
     cleanup_external_items(db, only_expired=True)
     group = request.args.get("group")
@@ -802,6 +830,7 @@ def external_carousel_list():
 @panel.delete("/api/external/carousel")
 @require_api_key
 def external_carousel_delete():
+    """Elimina manualmente todos los elementos externos de un `group`."""
     group = _parse_external_group(request.args.get("group"))
     deleted = cleanup_external_items(database(), group_key=group)
     return jsonify(ok=True, group=group, deleted=deleted), 200
@@ -841,6 +870,7 @@ def managed_manifest(screen):
 
 
 def init_management(app):
+    """Registra el blueprint `panel`, configura límites/clave de sesión y el comando `create-admin`."""
     app.register_blueprint(panel)
     app.config.setdefault("MAX_CONTENT_LENGTH", 64 * 1024 * 1024)
     if app.config["MAX_CONTENT_LENGTH"] is None:

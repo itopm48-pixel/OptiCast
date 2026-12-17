@@ -1,3 +1,4 @@
+"""Servidor principal de OptiCast: publica los reproductores de TV y sus manifiestos JSON."""
 from flask import Flask, jsonify, make_response, render_template, request, url_for
 import hashlib
 import json
@@ -9,7 +10,14 @@ app = Flask(__name__)
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 86400
 init_management(app)
 
+
 def manifest_for(pantalla):
+    """Construye el manifiesto JSON de medios, programaciones y turnos para una TV.
+
+    Combina archivos heredados de `static/<pantalla>/` con los elementos administrados
+    en SQLite (`managed_manifest`) y calcula un hash SHA-256 (`version`) para ETag.
+    Devuelve `None` si el nombre de pantalla no es válido o no existe.
+    """
     # Solo carpetas directas de static; independiente del directorio de arranque.
     if pantalla in (".", "..") or "/" in pantalla or "\\" in pantalla:
         return None
@@ -42,6 +50,7 @@ def manifest_for(pantalla):
 
 @app.route("/api/pantallas/<pantalla>/media")
 def pantalla_media(pantalla):
+    """Devuelve el manifiesto de reproducción en JSON con soporte `If-None-Match` (HTTP 304)."""
     manifest = manifest_for(pantalla)
     if manifest is None:
         response = make_response(jsonify(error="Pantalla no disponible"), 404)
@@ -54,6 +63,7 @@ def pantalla_media(pantalla):
 
 @app.route("/<pantalla>")
 def pantalla(pantalla):
+    """Renderiza el reproductor HTML/JS para la televisión indicada."""
     manifest = manifest_for(pantalla)
     if manifest is None:
         return f"La pantalla '{pantalla}' no existe.", 404
