@@ -417,3 +417,40 @@ continúen varios archivos guardados. Recuperar la conexión y comprobar que rec
 contenido nuevo sin recargar. Hacer también una prueba durante un turno completo.
 Las pruebas automáticas no verifican los códecs, la cuota ni la estabilidad del
 navegador de una TV Hisense.
+
+## Documentación técnica (Astro Starlight)
+
+El portal de documentación técnica (guías, arquitectura con diagramas Mermaid y referencia de módulos/API en Python) se encuentra en `docs/` y requiere **Node.js** para compilarse o previsualizarse localmente:
+
+1. Instalar dependencias de `docs/` (solo la primera vez):
+
+   ```bash
+   npm --prefix docs install
+   ```
+
+2. Regenerar la referencia automática desde `app.py` y `management.py`:
+
+   ```powershell
+   # En Windows (PowerShell)
+   .\scripts\gen-docs.ps1
+   ```
+
+   ```bash
+   # En Linux / macOS
+   python scripts/gen_docs.py
+   ```
+
+3. Levantar el servidor local de documentación (abre en `http://localhost:4321`):
+
+   ```bash
+   npm --prefix docs run dev
+   ```
+
+4. Compilar la versión estática en `docs/dist/`:
+
+   ```bash
+   npm --prefix docs run build
+   ```
+
+También puedes usar `make docs-dev` o `make docs-build` si cuentas con `make`.
+
