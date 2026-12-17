@@ -1,0 +1,52 @@
+/* Colores suaves (pastel) y legibles para las etiquetas <Badge> de Starlight */
+:root[data-theme='light'] {
+	--sl-badge-default-bg: #eef2ff;
+	--sl-badge-default-border: #c7d2fe;
+	--sl-badge-default-text: #3730a3;
+
+	--sl-badge-note-bg: #eff6ff;
+	--sl-badge-note-border: #bfdbfe;
+	--sl-badge-note-text: #1e40af;
+
+	--sl-badge-tip-bg: #f5f3ff;
+	--sl-badge-tip-border: #ddd6fe;
+	--sl-badge-tip-text: #5b21b6;
+
+	--sl-badge-success-bg: #ecfdf5;
+	--sl-badge-success-border: #a7f3d0;
+	--sl-badge-success-text: #065f46;
+
+	--sl-badge-caution-bg: #fefce8;
+	--sl-badge-caution-border: #fde047;
+	--sl-badge-caution-text: #854d0e;
+
+	--sl-badge-danger-bg: #fef2f2;
+	--sl-badge-danger-border: #fecaca;
+	--sl-badge-danger-text: #991b1b;
+}
+
+:root[data-theme='dark'] {
+	--sl-badge-default-bg: rgba(99, 102, 241, 0.18);
+	--sl-badge-default-border: rgba(129, 140, 248, 0.45);
+	--sl-badge-default-text: #c7d2fe;
+
+	--sl-badge-note-bg: rgba(59, 130, 246, 0.18);
+	--sl-badge-note-border: rgba(96, 165, 250, 0.45);
+	--sl-badge-note-text: #bfdbfe;
+
+	--sl-badge-tip-bg: rgba(139, 92, 246, 0.18);
+	--sl-badge-tip-border: rgba(167, 139, 250, 0.45);
+	--sl-badge-tip-text: #ddd6fe;
+
+	--sl-badge-success-bg: rgba(16, 185, 129, 0.18);
+	--sl-badge-success-border: rgba(52, 211, 153, 0.45);
+	--sl-badge-success-text: #a7f3d0;
+
+	--sl-badge-caution-bg: rgba(234, 179, 8, 0.18);
+	--sl-badge-caution-border: rgba(250, 204, 21, 0.45);
+	--sl-badge-caution-text: #fef08a;
+
+	--sl-badge-danger-bg: rgba(239, 68, 68, 0.18);
+	--sl-badge-danger-border: rgba(248, 113, 113, 0.45);
+	--sl-badge-danger-text: #fecaca;
+}
