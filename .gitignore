@@ -64,6 +64,11 @@ templates/__pycache__/
 # Manuales y otros documentos generados localmente
 entregables/
 
+# Documentación Astro Starlight
+docs/node_modules/
+docs/dist/
+docs/.astro/
+
 # ─────────────────────────────
 # Archivos de editor/IDE
 # ─────────────────────────────
